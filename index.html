@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Deprem Takip | Dashboard</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        :root {
+            --bg: #020617; --panel: #0f172a; --text: #f8fafc;
+            --card: rgba(255,255,255,0.03); --border: rgba(255,255,255,0.1); --accent: #ff4d4d;
+        }
+        [data-theme="light"] {
+            --bg: #f8fafc; --panel: #ffffff; --text: #0f172a;
+            --card: #f1f5f9; --border: #e2e8f0; --accent: #ef4444;
+        }
+        body { margin: 0; font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); display: flex; height: 100vh; overflow: hidden; }
+        #sidebar { width: 350px; background: var(--panel); border-right: 1px solid var(--border); padding: 25px; display: flex; flex-direction: column; z-index: 1000; }
+        .controls { display: flex; gap: 10px; margin-bottom: 20px; }
+        .btn { flex: 1; padding: 10px; border-radius: 8px; border: none; cursor: pointer; font-weight: 700; font-size: 0.7rem; transition: 0.2s; background: var(--accent); color: white; }
+        .btn-lang { background: #6366f1; }
+        h1 { font-size: 1.4rem; margin: 0; color: var(--accent); }
+        #statusText { font-size: 0.7rem; color: #64748b; margin-bottom: 20px; margin-top: 5px; }
+        #listContainer { flex-grow: 1; overflow-y: auto; }
+        .eq-card { padding: 15px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); margin-bottom: 10px; border-left: 4px solid var(--accent); cursor: pointer; transition: 0.2s; }
+        .eq-card:hover { background: rgba(255,255,255,0.1); transform: translateX(5px); }
+        .mag { font-weight: 900; font-size: 1.2rem; color: var(--accent); margin-right: 12px; }
+        #map { flex-grow: 1; height: 100%; background: var(--bg); }
+    </style>
+</head>
+<body data-theme="dark">
+
+    <div id="sidebar">
+        <div class="controls">
+            <button class="btn" id="themeBtn">GÖRÜNÜM</button>
+            <button class="btn btn-lang" id="langBtn">EN / TR</button>
+        </div>
+        <h1 id="ui-title">Deprem Takip</h1>
+        <div id="statusText">Yükleniyor...</div>
+        <div id="listContainer"></div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const i18n = {
+            tr: { title: "Deprem Takip", loading: "Güncelleniyor...", error: "Hata!", lastUpdate: "Son Güncelleme", depth: "Derinlik", mag: "Şiddet", theme: "GÖRÜNÜM", lang: "ENGLISH" },
+            en: { title: "Earthquake Tracker", loading: "Updating...", error: "Error!", lastUpdate: "Last Update", depth: "Depth", mag: "Mag", theme: "THEME", lang: "TÜRKÇE" }
+        };
+
+        let currentLang = 'tr';
+        const listContainer = document.getElementById('listContainer');
+        const statusText = document.getElementById('statusText');
+        const themeBtn = document.getElementById('themeBtn');
+        const langBtn = document.getElementById('langBtn');
+        const uiTitle = document.getElementById('ui-title');
+        let markers = [];
+
+        const darkLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png');
+        const lightLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png');
+        const map = L.map('map', { zoomControl: false }).setView([39.0, 35.0], 6);
+        darkLayer.addTo(map);
+
+        langBtn.onclick = () => { currentLang = currentLang === 'tr' ? 'en' : 'tr'; updateUI(); fetchQuakes(); };
+        themeBtn.onclick = () => {
+            const isDark = document.body.getAttribute('data-theme') === 'dark';
+            document.body.setAttribute('data-theme', isDark ? 'light' : 'dark');
+            if (isDark) { map.removeLayer(darkLayer); lightLayer.addTo(map); }
+            else { map.removeLayer(lightLayer); darkLayer.addTo(map); }
+        };
+
+        function updateUI() {
+            uiTitle.innerText = i18n[currentLang].title;
+            themeBtn.innerText = i18n[currentLang].theme;
+            langBtn.innerText = i18n[currentLang].lang;
+        }
+
+        async function fetchQuakes() {
+            try {
+                const response = await fetch('https://api.orhanaydogdu.com.tr/deprem/kandilli/live');
+                const data = await response.json();
+                if (!data.result) return;
+
+                const quakes = data.result.slice(0, 30);
+                listContainer.innerHTML = '';
+                markers.forEach(m => map.removeLayer(m));
+                markers = [];
+
+                quakes.forEach(q => {
+                    // --- KRİTİK DÜZELTME: Koordinatları her iki formatta da ara ---
+                    const lat = q.lat || (q.geojson && q.geojson.coordinates[1]);
+                    const lng = q.lng || (q.geojson && q.geojson.coordinates[0]);
+                    const mag = parseFloat(q.mag);
+
+                    if (lat && lng) {
+                        const markerColor = '#ff4d4d';
+                        const marker = L.circleMarker([lat, lng], {
+                            radius: mag * 3.5, fillColor: markerColor, color: markerColor, weight: 2, fillOpacity: 0.6
+                        }).addTo(map);
+                        
+                        marker.bindPopup(`<b>${q.title}</b><br>${i18n[currentLang].mag}: ${mag}`);
+                        markers.push(marker);
+
+                        const card = document.createElement('div');
+                        card.className = 'eq-card';
+                        card.innerHTML = `
+                            <div style="display:flex; align-items:center;">
+                                <span class="mag">${mag}</span>
+                                <div>
+                                    <span style="display:block; font-weight:600; font-size:0.9rem;">${q.title}</span>
+                                    <span style="font-size:0.7rem; color:#888;">${q.date} • ${i18n[currentLang].depth}: ${q.depth}km</span>
+                                </div>
+                            </div>
+                        `;
+                        card.onclick = () => { map.setView([lat, lng], 9); marker.openPopup(); };
+                        listContainer.appendChild(card);
+                    }
+                });
+                statusText.innerText = `${i18n[currentLang].lastUpdate}: ${new Date().toLocaleTimeString()}`;
+            } catch (e) { statusText.innerText = i18n[currentLang].error; }
+        }
+
+        updateUI();
+        fetchQuakes();
+        setInterval(fetchQuakes, 60000);
+    </script>
+</body>
+</html>
